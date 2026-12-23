@@ -45,8 +45,8 @@ HIVE_API_NODES = [
 def _fetch_trending_posts():
     """Trending postları çeker. Önce bridge API, olmazsa condenser API dener."""
     attempts = [
-        ("bridge.get_ranked_posts", {"sort": "trending", "tag": "", "limit": 30}),
-        ("condenser_api.get_discussions_by_trending", [{"tag": "", "limit": 30}]),
+        ("bridge.get_ranked_posts", {"sort": "trending", "tag": "", "limit": 20}),
+        ("condenser_api.get_discussions_by_trending", [{"tag": "", "limit": 20}]),
     ]
     for node in HIVE_API_NODES:
         for method, params in attempts:
@@ -171,6 +171,10 @@ def get_hive_engine_tokens(limit=15):
 
             tokens.sort(key=lambda t: t["volume"], reverse=True)
             top = tokens[:limit]
+            if top and top[0]["volume"] <= 0:
+                sample = next((r for r in rows if r.get("symbol") == "BEE"), rows[0])
+                print(f"  ⚠️ {node.split('/')[2]}: tüm hacimler 0. Ham veri örneği: {sample}")
+                continue
             if top:
                 print(f"  ✅ {len(top)} Hive-Engine token bulundu")
                 return top
@@ -213,8 +217,8 @@ def _get_summary(entry):
 def get_crypto_news(limit=5):
     """Birden fazla RSS kaynağından özeti olan haberleri çeker (fallback'li)"""
     rss_sources = [
-        "https://www.coindesk.com/arc/outboundfeeds/rss/",
         "https://cointelegraph.com/rss",
+        "https://www.coindesk.com/arc/outboundfeeds/rss/",
         "https://decrypt.co/feed",
         "https://bitcoinmagazine.com/feed"
     ]
@@ -225,6 +229,8 @@ def get_crypto_news(limit=5):
             print(f"  📡 {source_url.split('/')[2]} deneniyor...")
             feed = feedparser.parse(source_url)
             for entry in feed.entries[:10]:
+                if "what happened in crypto today" in entry.title.lower():
+                    continue  # genel derleme yazısı, haber değil
                 summary = _get_summary(entry)
                 if not summary:
                     print(f"  ⚠️ Özetsiz haber atlandı: {entry.title}")

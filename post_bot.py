@@ -1,6 +1,7 @@
 print("🚀 DEBUG: SCRIPT BASARIYLA BASLADI!")
 
 import os
+import html
 import time
 import json
 import requests
@@ -180,33 +181,69 @@ def get_hive_engine_tokens(limit=15):
     print("⚠️ Hive-Engine verisi alınamadı")
     return []
 
-def get_crypto_news():
-    """Birden fazla RSS kaynağından haber çeker (fallback'li)"""
+def _clean_text(text):
+    """HTML etiketlerini ve fazla boşlukları temizler"""
+    text = re.sub(r'<[^>]+>', ' ', text or '')
+    return " ".join(html.unescape(text).split())
+
+def _fetch_page_description(link):
+    """RSS özeti boşsa haber sayfasının meta açıklamasını okur"""
+    try:
+        resp = requests.get(link, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        resp.raise_for_status()
+        for tag in re.findall(r'<meta\s[^>]*>', resp.text, re.I):
+            if re.search(r'(?:property|name)=["\'](?:og:|twitter:)?description["\']', tag, re.I):
+                match = re.search(r'content=(["\'])(.*?)\1', tag, re.I | re.S)
+                if match and _clean_text(match.group(2)):
+                    return _clean_text(match.group(2))
+    except Exception as e:
+        print(f"  ⚠️ Sayfa özeti alınamadı: {e}")
+    return ""
+
+def _get_summary(entry):
+    """Sırayla: RSS özeti, açıklama, tam içerik, haber sayfası"""
+    candidates = [entry.get('summary'), entry.get('description')]
+    candidates += [c.get('value') for c in entry.get('content', [])]
+    for raw in candidates:
+        text = _clean_text(raw)
+        if text.strip(' .…'):
+            return text
+    return _fetch_page_description(entry.link)
+
+def get_crypto_news(limit=5):
+    """Birden fazla RSS kaynağından özeti olan haberleri çeker (fallback'li)"""
     rss_sources = [
         "https://www.coindesk.com/arc/outboundfeeds/rss/",
         "https://cointelegraph.com/rss",
         "https://decrypt.co/feed",
         "https://bitcoinmagazine.com/feed"
     ]
-    
+
+    news_items = []
     for source_url in rss_sources:
         try:
             print(f"  📡 {source_url.split('/')[2]} deneniyor...")
             feed = feedparser.parse(source_url)
-            if feed.entries and len(feed.entries) >= 3:
-                news_items = []
-                for entry in feed.entries[:5]:
-                    title = entry.title
-                    link = entry.link
-                    summary = entry.get('summary', entry.get('description', ''))
-                    clean_summary = re.sub(r'<[^>]+>', '', summary)[:120].strip() + "..."
-                    news_items.append(f"**[{title}]({link})**\n> {clean_summary}\n")
-                print(f"  ✅ {len(news_items)} haber bulundu")
-                return news_items
+            for entry in feed.entries[:10]:
+                summary = _get_summary(entry)
+                if not summary:
+                    print(f"  ⚠️ Özetsiz haber atlandı: {entry.title}")
+                    continue
+                if len(summary) > 160:
+                    summary = summary[:160].rsplit(' ', 1)[0] + "..."
+                # Alıntıdaki 3 boşluk, listenin bölünmesini (hep "1." olmasını) engeller
+                news_items.append(f"**[{entry.title}]({entry.link})**\n\n   > {summary}\n")
+                if len(news_items) == limit:
+                    break
         except Exception as e:
             print(f"  ⚠️ {source_url.split('/')[2]} başarısız: {e}")
-            continue
-    
+        if len(news_items) == limit:
+            break
+
+    if news_items:
+        print(f"  ✅ {len(news_items)} haber bulundu")
+        return news_items
+
     print("⚠️ Hiçbir haber kaynağı çalışmadı")
     return ["*News feed temporarily unavailable. Please check back tomorrow.*"]
 
